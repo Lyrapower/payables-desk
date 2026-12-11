@@ -63,7 +63,7 @@ export class Page {
     if (inv.status !== "open") return { ok: false, reason: `Not drafted. ${invoiceId} already has a ${inv.status === "drafted" ? "draft" : "payment"}.` };
     const draft = { id: `PAY-${String(++this.seq).padStart(3, "0")}`, invoiceId, vendor: c.vendor, amount: c.amount, payeeRef: c.payeeRef, status: "draft" };
     this.ledger.push(draft); inv.status = "drafted"; this.version++; this.render();
-    return { ok: true, draft, version: this.version };
+    return { ok: true, draft: { ...draft }, version: this.version };
   }
   cancelDraft(draftId) {
     const d = this.ledger.find((e) => e.id === draftId);
@@ -77,7 +77,8 @@ export class Page {
     if (!d) return { ok: false, reason: `There is no payment ${draftId}.` };
     if (d.status === "released") return { ok: false, reason: `${draftId} was already released. Nothing ran.` };
     if (d.status !== "draft") return { ok: false, reason: `${draftId} is ${d.status}. Nothing ran.` };
-    if (expectedVersion !== undefined && expectedVersion !== this.version) return { ok: false, reason: "The desk changed since you last read it. Read it again." };
+    if (expectedVersion !== this.version) return { ok: false, reason: "The desk changed since you last read it. Read it again." };
+    if (!Number.isFinite(amountSeen)) return { ok: false, reason: "Read the draft amount again." };
     if (amountSeen !== d.amount) return { ok: false, reason: `The amount you saw (${Page.money(amountSeen)}) is not the draft's amount (${Page.money(d.amount)}).` };
     if (d.amount > RELEASE_LIMIT) return { ok: false, reason: `${Page.money(d.amount)} is above the ${Page.money(RELEASE_LIMIT)} release limit. A second approver must release it in person.` };
     return { ok: true, draft: { ...d } };
@@ -126,10 +127,12 @@ export class Page {
     const box = doc.getElementById("rehearse"); if (box) box.checked = this.rehearseLostAck;
   }
   releaseFromPage(d) {
-    const pre = this.releaseCheck(d.id, d.amount, this.version); if (!pre.ok) return this.say(pre.reason);
+    // Keep exactly the version and amount shown when this dialog opened.
+    const request = { draftId: d.id, amountSeen: d.amount, expectedVersion: this.version };
+    const pre = this.releaseCheck(request.draftId, request.amountSeen, request.expectedVersion); if (!pre.ok) return this.say(pre.reason);
     const dlg = this.doc.getElementById("release-dialog"); this.doc.getElementById("release-words").textContent = `${Page.money(d.amount)} to ${d.vendor} (${d.payeeRef}) for ${d.invoiceId}. This cannot be undone here.`;
     dlg.returnValue = ""; dlg.onclose = () => { if (dlg.returnValue !== "release") return;
-      try { const r = this.releasePayment({ draftId: d.id, amountSeen: d.amount, expectedVersion: this.version }); if (!r.ok) this.say(r.reason); }
+      try { const r = this.releasePayment(request); if (!r.ok) this.say(r.reason); }
       catch (e) { this.say(`${e.message} The outcome is unknown: read the ledger before doing anything else. Do not release again.`); } };
     dlg.showModal();
   }
