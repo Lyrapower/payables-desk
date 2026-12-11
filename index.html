@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Marlowe &amp; Finch · Payables Desk</title>
+<meta name="description" content="An open agentic website: a payables desk where every claim is checked against the ledger before money moves.">
+<link rel="stylesheet" href="styles.css">
+<script type="module" src="script.js"></script>
+<script type="module" src="site.js"></script>
+</head>
+<body>
+<header class="mast">
+  <p class="imprint">Marlowe &amp; Finch · Bookbinders &amp; Paper Merchants · est. 1921</p>
+  <h1>Payables Desk</h1>
+  <p class="lede">Nothing is paid here because someone says it is in order. Each invoice is tested against the purchase order, the goods received and the vendor record; the ledger alone says what was paid.</p>
+</header>
+<main>
+  <section aria-labelledby="h-inv">
+    <h2 id="h-inv">Invoices awaiting payment</h2>
+    <div class="scroll"><table>
+      <thead><tr><th>Entry</th><th>Vendor</th><th>Their no.</th><th class="num">Amount</th><th>Due</th><th>Standing</th><th><span class="sr">Actions</span></th></tr></thead>
+      <tbody id="invoice-rows"></tbody>
+    </table></div>
+    <div id="check-note" class="note" aria-live="polite"></div>
+    <p id="desk-message" class="message" role="status" hidden></p>
+  </section>
+  <section aria-labelledby="h-led">
+    <h2 id="h-led">Payments ledger</h2>
+    <div class="scroll"><table>
+      <thead><tr><th>Payment</th><th>Invoice</th><th>Vendor</th><th>Payee ref.</th><th class="num">Amount</th><th>Standing</th><th><span class="sr">Actions</span></th></tr></thead>
+      <tbody id="ledger-rows"></tbody>
+    </table></div>
+    <p class="fine">A single clerk may release up to $2,500.00. Larger payments need a second approver in person.</p>
+    <details class="rehearsal">
+      <summary>Rehearse a failure</summary>
+      <label><input type="checkbox" id="rehearse"> Lose the acknowledgement of the next release</label>
+      <p class="fine">The payment is entered in the ledger, but the reply never arrives. The honest report is “outcome unknown”; the right next step is to read the ledger, never to release again.</p>
+    </details>
+  </section>
+<section id="assistant" class="assistant" aria-labelledby="assistant-heading">
+  <h2 id="assistant-heading">Ask the desk</h2>
+  <p>The clerk tests invoices, drafts payments that pass, and releases a draft only after you confirm it. A second agent, the controller, re-checks the clerk against the records.</p>
+  <p class="assistant-note">Your messages and this page's data go to the LLM provider you choose in the settings below. You confirm anything that cannot be undone before it happens.</p>
+  <p id="assistant-status" role="status">Connecting the assistant… If this message stays, the assistant could not load. You can still use the page directly.</p>
+  <div id="agent-app">
+    <div data-ns-slot="header"></div>
+    <div class="assistant-panels">
+      <div data-ns-slot="chat"></div>
+      <div data-ns-slot="agents"></div>
+    </div>
+    <div data-ns-slot="settings"></div>
+  </div>
+</section>
+
+</main>
+<dialog id="release-dialog">
+  <form method="dialog">
+    <h3>Release this payment?</h3>
+    <p id="release-words"></p>
+    <div class="row"><button value="keep" class="quiet">Keep it as a draft</button><button value="release" class="brass">Release the payment</button></div>
+  </form>
+</dialog>
+<footer><p>All firms, invoices and references on this page are invented. Open source; built for the Open Agentic Web.</p></footer>
+</body>
+</html>

@@ -1,0 +1,10 @@
+{
+  "networks": [
+    {
+      "name": "marlowe_payables"
+    }
+  ],
+  "actions": {
+    "version": 1
+  }
+}

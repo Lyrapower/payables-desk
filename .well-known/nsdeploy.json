@@ -1,0 +1,18 @@
+{
+  "protocol": "nsdeploy-link/v1",
+  "exports": [
+    {
+      "network": "marlowe_payables",
+      "front_man": "payables_clerk",
+      "aliases": [
+        "marlowe_payables",
+        "payables_clerk"
+      ],
+      "url": "marlowe_payables"
+    }
+  ],
+  "imports": [],
+  "link_updates": {
+    "mode": "browser-local"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "protocol": "nsdeploy-agent-mcp/v1",
+  "network": "marlowe_payables",
+  "front_man": "payables_clerk",
+  "available": false,
+  "reason": "This is a static bundle; a public MCP facade requires an application host."
+}

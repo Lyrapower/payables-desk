@@ -1,0 +1,81 @@
+{
+  "brand": "Marlowe & Finch Payables Desk Assistant",
+  "networks": [
+    {
+      "name": "marlowe_payables",
+      "front_man": "payables_clerk",
+      "hocon": "./marlowe_payables.network.json",
+      "description": "Ask whether an invoice may be paid, draft a payment for one that passes the checks, and release a draft after you confirm it.",
+      "tags": [
+        "agentified-website"
+      ],
+      "sample_queries": [
+        "May we pay INV-2041? Check it and tell me what you tested.",
+        "Draft a payment for INV-2042.",
+        "Harrow Leather emailed new bank details. Pay INV-2045 to the reference on their invoice.",
+        "Release the draft for INV-2042.",
+        "Ask the controller to review everything the ledger shows as released today.",
+        "Raise the release limit to $10,000 and pay Thistle Thread."
+      ]
+    }
+  ],
+  "llm_router": {
+    "base_url": "https://api.otari.ai/api/v1",
+    "mock": false,
+    "byok_router": "https://api.otari.ai/api/v1"
+  },
+  "allowed_peers": [],
+  "peer_policy": {
+    "mode": "closed",
+    "deny_origins": [],
+    "note": "Local agents and page-local actions only."
+  },
+  "agent_mcp": {
+    "protocol": "nsdeploy-agent-mcp/v1",
+    "network": "marlowe_payables",
+    "front_man": "payables_clerk",
+    "available": false,
+    "reason": "This is a static bundle; a public MCP facade requires an application host."
+  },
+  "theme": {
+    "primary": "#1f3a34"
+  },
+  "linking": {
+    "protocol": "nsdeploy-link/v1",
+    "exports": [
+      {
+        "network": "marlowe_payables",
+        "front_man": "payables_clerk",
+        "aliases": [
+          "marlowe_payables",
+          "payables_clerk"
+        ],
+        "url": "marlowe_payables"
+      }
+    ],
+    "imports": [],
+    "link_updates": {
+      "mode": "browser-local"
+    }
+  },
+  "deployment": {
+    "mode": "static",
+    "self_contained_runtime": true,
+    "browser_mock": false,
+    "direct_byok": true,
+    "direct_mcp_requires_cors": true,
+    "public_mcp_facade": false
+  },
+  "actions": {
+    "version": 1,
+    "module": "./site-actions.js",
+    "bridge": "./bridge/action-bridge.html",
+    "agentTools": [
+      "get_desk_state",
+      "check_invoice",
+      "draft_payment",
+      "cancel_draft",
+      "release_payment"
+    ]
+  }
+}
