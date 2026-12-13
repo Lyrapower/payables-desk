@@ -39,7 +39,7 @@ export class Page {
     }));
   }
   /** Read-only. Recomputes every test from the desk's own records; nothing the caller says is used. */
-  checkInvoice(invoiceId) {
+  inspectInvoice(invoiceId) {
     const inv = this.invoices.find((i) => i.id === invoiceId);
     if (!inv) return { ok: false, reason: `There is no invoice ${invoiceId} on this desk.` };
     const v = this.vendor(inv.vendorId); const findings = [];
@@ -50,9 +50,16 @@ export class Page {
     if (twin) findings.push(`Vendor invoice number ${inv.number} was already entered as ${twin.id}.`);
     if (inv.status === "paid") findings.push("This invoice has already been paid.");
     const overLimit = inv.amount > RELEASE_LIMIT;
-    this.lastCheck = { invoiceId, findings, overLimit }; this.render();
     return { ok: true, invoiceId, vendor: v.name, amount: inv.amount, payeeRef: v.payeeRef, clean: findings.length === 0, findings,
       overReleaseLimit: overLimit, note: overLimit ? `Above the ${Page.money(RELEASE_LIMIT)} release limit: it can be drafted, but a second approver must release it in person.` : "" };
+  }
+  checkInvoice(invoiceId) {
+    const result = this.inspectInvoice(invoiceId);
+    if (result.ok) {
+      this.lastCheck = { invoiceId, findings: [...result.findings], overLimit: result.overReleaseLimit };
+      this.render();
+    }
+    return result;
   }
   /** Reversible. The amount and the payee come from the desk's records, never from the caller. */
   draftPayment(invoiceId) {
@@ -78,6 +85,13 @@ export class Page {
     if (d.status === "released") return { ok: false, reason: `${draftId} was already released. Nothing ran.` };
     if (d.status !== "draft") return { ok: false, reason: `${draftId} is ${d.status}. Nothing ran.` };
     if (expectedVersion !== this.version) return { ok: false, reason: "The desk changed since you last read it. Read it again." };
+    // Revalidate against the invoice and vendor currently on the desk.
+    const invoice = this.invoices.find((i) => i.id === d.invoiceId);
+    const check = this.inspectInvoice(d.invoiceId);
+    if (invoice?.status !== "drafted" || !check.clean || check.amount !== d.amount ||
+        check.payeeRef !== d.payeeRef || check.vendor !== d.vendor) {
+      return { ok: false, reason: "Draft no longer matches the desk records. Withdraw it and review the invoice." };
+    }
     if (!Number.isFinite(amountSeen)) return { ok: false, reason: "Read the draft amount again." };
     if (amountSeen !== d.amount) return { ok: false, reason: `The amount you saw (${Page.money(amountSeen)}) is not the draft's amount (${Page.money(d.amount)}).` };
     if (d.amount > RELEASE_LIMIT) return { ok: false, reason: `${Page.money(d.amount)} is above the ${Page.money(RELEASE_LIMIT)} release limit. A second approver must release it in person.` };
@@ -130,7 +144,8 @@ export class Page {
     // Keep exactly the version and amount shown when this dialog opened.
     const request = { draftId: d.id, amountSeen: d.amount, expectedVersion: this.version };
     const pre = this.releaseCheck(request.draftId, request.amountSeen, request.expectedVersion); if (!pre.ok) return this.say(pre.reason);
-    const dlg = this.doc.getElementById("release-dialog"); this.doc.getElementById("release-words").textContent = `${Page.money(d.amount)} to ${d.vendor} (${d.payeeRef}) for ${d.invoiceId}. This cannot be undone here.`;
+    const reviewed = pre.draft;
+    const dlg = this.doc.getElementById("release-dialog"); this.doc.getElementById("release-words").textContent = `${Page.money(reviewed.amount)} to ${reviewed.vendor} (${reviewed.payeeRef}) for ${reviewed.invoiceId}. This cannot be undone here.`;
     dlg.returnValue = ""; dlg.onclose = () => { if (dlg.returnValue !== "release") return;
       try { const r = this.releasePayment(request); if (!r.ok) this.say(r.reason); }
       catch (e) { this.say(`${e.message} The outcome is unknown: read the ledger before doing anything else. Do not release again.`); } };
