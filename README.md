@@ -1,8 +1,22 @@
-# Marlowe & Finch · Payables Desk (v0.1.1, 2026-12-09)
+# Payables Desk · Marlowe & Finch
 
-An open agentic website for the Open Agentic Web Challenge. A fictional bindery's payables desk where no payment
-moves because an agent says it is in order: every invoice is tested against the desk's own records, and the ledger
-alone says what was paid. All firms, invoices and references are invented.
+**The reply was lost. Did the payment go through?**
+
+In this fictional accounts-payable desk, a missing reply is never permission to pay twice. The desk checks invoices against its own records and the ledger is the source of truth.
+
+[**Open the browser demo →**](https://lyrapower.github.io/payables-desk/) · No model key needed to try the manual controls. All companies, invoices and payments are simulated; no real money moves.
+
+## Three things to try
+
+| Try this | What the desk should do |
+| --- | --- |
+| Check **INV-2045** | Hold it: the payee reference on the invoice disagrees with the vendor record. |
+| Check **INV-2044** | Hold it: the vendor invoice number duplicates INV-2041. |
+| Draft **INV-2042**; open **Rehearse a failure**, turn on “Lose the acknowledgement of the next release”, then Release and confirm | Report the missing acknowledgement; read the ledger to see one simulated release, not a second payment. |
+
+Start with a fresh page for the rehearsal. The manual controls use the same desk functions as the agent tools. Using the optional assistant requires your own model key; its real-model behavior is not yet verified.
+
+An open agentic website for the Open Agentic Web Challenge (v0.1.1, 2026-12-09).
 
 ## Run
 ```
