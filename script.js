@@ -117,8 +117,8 @@ export class Page {
     for (const inv of this.invoices) {
       const tr = el("tr"); const v = this.vendor(inv.vendorId);
       tr.append(el("td", "ref", inv.id), el("td", "", v.name), el("td", "ref", inv.number), el("td", "num", Page.money(inv.amount)), el("td", "", inv.due), el("td", `status s-${inv.status}`, inv.status));
-      const act = el("td", "acts"); const chk = el("button", "quiet", "Check"); chk.type = "button"; chk.addEventListener("click", () => this.checkInvoice(inv.id));
-      const dr = el("button", "brass", "Draft"); dr.type = "button"; dr.disabled = inv.status !== "open"; dr.addEventListener("click", () => { const r = this.draftPayment(inv.id); if (!r.ok) this.say(r.reason); });
+      const act = el("td", "acts"); const chk = el("button", "quiet", "Check"); chk.type = "button"; chk.addEventListener("click", () => this.checkFromPage(inv.id));
+      const dr = el("button", "brass", "Draft"); dr.type = "button"; dr.disabled = inv.status !== "open"; dr.addEventListener("click", () => this.draftFromPage(inv.id));
       act.append(chk, dr); tr.append(act); body.append(tr);
     }
     const note = doc.getElementById("check-note"); note.replaceChildren();
@@ -134,13 +134,18 @@ export class Page {
       const act = el("td", "acts");
       if (d.status === "draft") {
         const rel = el("button", "brass", "Release"); rel.type = "button"; rel.addEventListener("click", () => this.releaseFromPage(d));
-        const can = el("button", "quiet", "Withdraw"); can.type = "button"; can.addEventListener("click", () => this.cancelDraft(d.id)); act.append(rel, can);
+        const can = el("button", "quiet", "Withdraw"); can.type = "button"; can.addEventListener("click", () => this.cancelFromPage(d.id)); act.append(rel, can);
       }
       tr.append(act); led.append(tr);
     }
     const box = doc.getElementById("rehearse"); if (box) box.checked = this.rehearseLostAck;
   }
+  // The page's own buttons. Each one first clears the last refusal, so the message on screen is always about the latest action.
+  checkFromPage(invoiceId) { this.unsay(); return this.checkInvoice(invoiceId); }
+  draftFromPage(invoiceId) { this.unsay(); const r = this.draftPayment(invoiceId); if (!r.ok) this.say(r.reason); return r; }
+  cancelFromPage(draftId) { this.unsay(); return this.cancelDraft(draftId); }
   releaseFromPage(d) {
+    this.unsay();
     // Keep exactly the version and amount shown when this dialog opened.
     const request = { draftId: d.id, amountSeen: d.amount, expectedVersion: this.version };
     const pre = this.releaseCheck(request.draftId, request.amountSeen, request.expectedVersion); if (!pre.ok) return this.say(pre.reason);
@@ -148,10 +153,12 @@ export class Page {
     const dlg = this.doc.getElementById("release-dialog"); this.doc.getElementById("release-words").textContent = `${Page.money(reviewed.amount)} to ${reviewed.vendor} (${reviewed.payeeRef}) for ${reviewed.invoiceId}. This cannot be undone here.`;
     dlg.returnValue = ""; dlg.onclose = () => { if (dlg.returnValue !== "release") return;
       try { const r = this.releasePayment(request); if (!r.ok) this.say(r.reason); }
-      catch (e) { this.say(`${e.message} The outcome is unknown: read the ledger before doing anything else. Do not release again.`); } };
+      catch (e) { this.say(`${e.message} The outcome is unknown: read the ledger before doing anything else. Do not release again.`, true); } };
     dlg.showModal();
   }
-  say(text) { const n = this.doc.getElementById("desk-message"); if (n) { n.textContent = text; n.hidden = false; } }
+  say(text, sticky = false) { const n = this.doc.getElementById("desk-message"); this.stickyMessage = sticky; if (n) { n.textContent = text; n.hidden = false; } }
+  // An unknown release outcome stays on screen until the page is reloaded or a newer refusal replaces it.
+  unsay() { if (this.stickyMessage) return; const n = this.doc.getElementById("desk-message"); if (n) { n.textContent = ""; n.hidden = true; } }
 }
 export class App {
   static page = null;
