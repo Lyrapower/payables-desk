@@ -6,6 +6,8 @@ In this fictional accounts-payable desk, a missing reply is never permission to 
 
 [**Open the browser demo →**](https://lyrapower.github.io/payables-desk/) · No model key needed to try the manual controls. All companies, invoices and payments are simulated; no real money moves.
 
+[![Simulated INV-2042 release with a lost reply and one ledger entry](docs/walkthrough.gif)](https://lyrapower.github.io/payables-desk/)
+
 ## Three things to try
 
 | Try this | What the desk should do |
