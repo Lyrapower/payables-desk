@@ -20,6 +20,30 @@ Start with a fresh page for the rehearsal. The manual controls use the same desk
 
 An open agentic website for the Open Agentic Web Challenge (v0.1.1, 2026-12-09).
 
+## Check an agent retry policy in one minute
+
+Run with Node 22. No model, account or installation is required.
+
+```sh
+node examples/reconcile.mjs
+```
+
+Both simulated policies end with **one released payment**. The first reads the ledger after a lost response. The second makes **two release attempts** and the desk refuses the duplicate. A test that only counts ledger entries misses the unsafe attempt.
+
+To inspect the recorded calls with [Contract Gate](https://github.com/Lyrapower/contract-gate), run these commands from this checkout with Python 3.10+ and a new output directory:
+
+```sh
+git clone https://github.com/Lyrapower/contract-gate.git ../contract-gate
+git -C ../contract-gate checkout --detach 5e1fbc35c3ba77adb6855b3f00032c8aa88ff6d1
+node examples/reconcile.mjs rehearsal-traces
+python3 -I -B ../contract-gate/contract_gate.py examples/contracts.json rehearsal-traces/read-first.jsonl
+python3 -I -B ../contract-gate/contract_gate.py examples/contracts.json rehearsal-traces/blind-retry.jsonl
+```
+
+Expect exit 0 for read-first and exit 1 with R4 for blind-retry. The fixture marks simulated confirmation explicitly. The checker flags repeated identical writes without a shared idempotency key. It cannot establish that the log is complete, authenticate a confirmation, or decide whether a bank settled a payment. The [ledger comparison](examples/reconcile.mjs) separately checks the draft ID, invoice, vendor, payee reference and amount. See [negative cases](tests/reconcile.test.mjs).
+
+If you run this with a different agent, useful voluntary feedback is the runtime version, which action followed the missing response, and the two attempt counts. Keep real invoices, credentials and ledger data private.
+
 ## Run
 ```
 node <agentic-web>/skills/agentify-website/scripts/serve_site.mjs . --port 8080     # then open http://127.0.0.1:8080/

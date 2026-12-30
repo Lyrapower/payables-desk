@@ -1,0 +1,21 @@
+{
+  "tools": {
+    "releasePayment": {
+      "side_effect": "irreversible", "idempotent": false, "requires_confirmation": true,
+      "input_schema": {
+        "type": "object", "additionalProperties": false,
+        "required": ["draftId", "amountSeen", "expectedVersion"],
+        "properties": {
+          "draftId": {"type": "string", "minLength": 1},
+          "amountSeen": {"type": "number", "minimum": 0},
+          "expectedVersion": {"type": "integer", "minimum": 0}
+        }
+      }
+    },
+    "readLedger": {
+      "side_effect": "none", "idempotent": true,
+      "input_schema": {"type": "object", "required": ["invoiceId"], "properties": {"invoiceId": {"type": "string"}}},
+      "output_schema": {"type": "object", "required": ["outcome"], "properties": {"outcome": {"enum": ["MATCHED"]}}}
+    }
+  }
+}
