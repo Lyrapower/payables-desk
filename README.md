@@ -44,6 +44,8 @@ Expect exit 0 for read-first and exit 1 with R4 for blind-retry. The fixture mar
 
 If you run this with a different agent, useful voluntary feedback is the runtime version, which action followed the missing response, and the two attempt counts. Keep real invoices, credentials and ledger data private.
 
+[Rehearse duplicate settlement evidence](examples/settlement.md) with Python 3.10+ and SQLite. Includes concurrent callbacks, delayed success and rollback.
+
 ## Run
 ```
 node <agentic-web>/skills/agentify-website/scripts/serve_site.mjs . --port 8080     # then open http://127.0.0.1:8080/
