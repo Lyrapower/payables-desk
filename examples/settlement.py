@@ -13,8 +13,31 @@ CREATE TABLE recognition(booking TEXT PRIMARY KEY REFERENCES booking(id),
     intent TEXT UNIQUE NOT NULL, cents INTEGER NOT NULL, currency TEXT NOT NULL);
 CREATE TABLE delivery(event TEXT PRIMARY KEY, booking TEXT NOT NULL,
     intent TEXT NOT NULL, cents INTEGER NOT NULL, currency TEXT NOT NULL);
+CREATE INDEX by_booking ON delivery(booking);
+CREATE INDEX by_intent ON delivery(intent);
 CREATE TABLE outbox(booking TEXT PRIMARY KEY REFERENCES recognition(booking), kind TEXT NOT NULL);
 """
+
+
+def evidence(db, booking, facts):
+    """Classify the retained records in the caller's transaction."""
+    current = db.execute("SELECT intent,cents,currency,status FROM booking WHERE id=?",
+                         (booking,)).fetchone()
+    if not current or current[:3] != facts:
+        return "inconsistent"
+    keys = (booking, facts[0])
+    prior = db.execute("SELECT booking,intent,cents,currency FROM recognition "
+                       "WHERE booking=? OR intent=?", keys).fetchall()
+    receipts = db.execute("SELECT DISTINCT booking,intent,cents,currency FROM delivery "
+                          "WHERE booking=? OR intent=?", keys).fetchall()
+    effect = db.execute("SELECT kind FROM outbox WHERE booking=?", (booking,)).fetchone()
+    if not prior and not receipts and not effect and current[3] in (
+            "awaiting_payment", "payment_processing"):
+        return "pending"
+    if (prior == receipts == [(booking, *facts)] and effect == ("payment_recognized",)
+            and current[3] in ("paid", "onchain_pending", "onchain_submitted", "confirmed")):
+        return current[3]
+    return "inconsistent"
 
 
 def settle(path, booking, event, intent, cents, currency):
@@ -32,28 +55,36 @@ def settle(path, booking, event, intent, cents, currency):
         db.execute("PRAGMA foreign_keys = ON")
         with db:
             db.execute("BEGIN IMMEDIATE")
-            expected = db.execute("SELECT intent,cents,currency,status FROM booking WHERE id=?",
-                                  (booking,)).fetchone()
             facts = (intent, cents, currency)
-            if not expected or expected[:3] != facts:
-                return "REVIEW"
             seen = db.execute("SELECT booking,intent,cents,currency FROM delivery WHERE event=?",
                               (event,)).fetchone()
+            if seen and seen != (booking, *facts):
+                return "REVIEW"
+
+            # A receipt alone says nothing about the committed booking outcome.
+            state = evidence(db, booking, facts)
+            if state == "inconsistent":
+                return "REVIEW"
             if seen:
-                return "REDELIVERY" if seen == (booking, *facts) else "REVIEW"
-            prior = db.execute("SELECT booking,intent,cents,currency FROM recognition "
-                               "WHERE booking=? OR intent=?", (booking, intent)).fetchall()
-            if prior and prior != [(booking, *facts)]:
-                return "REVIEW"
-            if not prior and expected[3] not in ("awaiting_payment", "payment_processing"):
-                return "REVIEW"
+                return "REVIEW" if state == "pending" else "REDELIVERY"
+            if state != "pending":
+                result = "SAME_SETTLEMENT"
+            else:
+                db.execute("INSERT INTO recognition VALUES (?,?,?,?)", (booking, *facts))
+                db.execute("UPDATE booking SET status='paid' WHERE id=?", (booking,))
+                db.execute("INSERT INTO outbox VALUES (?, 'payment_recognized')", (booking,))
+                state = "paid"
+                result = "RECOGNIZED"
             db.execute("INSERT INTO delivery VALUES (?,?,?,?,?)", (event, booking, *facts))
-            if prior:
-                return "SAME_SETTLEMENT"
-            db.execute("INSERT INTO recognition VALUES (?,?,?,?)", (booking, *facts))
-            db.execute("UPDATE booking SET status='paid' WHERE id=?", (booking,))
-            db.execute("INSERT INTO outbox VALUES (?, 'payment_recognized')", (booking,))
-            return "RECOGNIZED"
+
+            # Even successful SQL statements can have their effects changed by a trigger.
+            receipt = db.execute("SELECT booking,intent,cents,currency FROM delivery WHERE event=?",
+                                 (event,)).fetchone()
+            if (receipt != (booking, *facts) or
+                    evidence(db, booking, facts) != state):
+                db.rollback()
+                return "REVIEW"
+            return result
     finally:
         db.close()
 
@@ -83,6 +114,52 @@ class Rehearsal(unittest.TestCase):
         self.assertEqual(self.apply('e3', 'pi_other'), 'REVIEW')
         self.assertEqual(settle(self.path, 'B', 'e1', 'pi_B', 620, 'USD'), 'REVIEW')
         self.assertEqual(self.counts(), (2, 1, 1))
+
+    def test_replay_uses_committed_booking_outcome(self):
+        self.assertEqual(self.apply(), 'RECOGNIZED')
+        self.db.execute("UPDATE booking SET status='confirmed' WHERE id='A'")
+        self.assertEqual(self.apply('e2'), 'SAME_SETTLEMENT')
+        for status in ('refunded', 'cancelled', 'payment_processing', 'unknown'):
+            with self.subTest(status=status):
+                self.db.execute("UPDATE booking SET status=? WHERE id='A'", (status,))
+                self.assertEqual(self.apply(), 'REVIEW')
+                self.assertEqual(self.apply('e3'), 'REVIEW')
+                self.assertEqual(self.db.execute(
+                    "SELECT status FROM booking WHERE id='A'").fetchone(), (status,))
+        self.assertEqual(self.counts(), (2, 1, 1))
+
+    def test_incomplete_or_conflicting_history_stays_untouched(self):
+        for sql in ("DELETE FROM recognition", "DELETE FROM outbox", "DELETE FROM delivery",
+                    "UPDATE delivery SET cents=1", "UPDATE recognition SET currency='CAD'",
+                    "UPDATE outbox SET kind='unexpected'"):
+            with self.subTest(sql=sql):
+                self.assertEqual(self.apply(), "RECOGNIZED")
+                self.db.execute(sql)
+                before = list(self.db.iterdump())
+                self.assertEqual(self.apply(), 'REVIEW')
+                self.assertEqual(self.apply('e2'), 'REVIEW')
+                self.assertEqual(list(self.db.iterdump()), before)
+                self.db.executescript("DELETE FROM delivery; DELETE FROM outbox; "
+                                      "DELETE FROM recognition; "
+                                      "UPDATE booking SET status='payment_processing';")
+
+    def test_silent_write_failure_rolls_back(self):
+        self.db.execute("CREATE TRIGGER divert AFTER INSERT ON outbox BEGIN "
+                        "UPDATE booking SET status='cancelled' WHERE id=NEW.booking; END")
+        self.assertEqual(self.apply(), 'REVIEW')
+        self.assertEqual(self.counts(), (0, 0, 0))
+        self.assertEqual(self.db.execute("SELECT status FROM booking WHERE id='A'").fetchone(),
+                         ('payment_processing',))
+
+    def test_replay_cannot_silently_rewind_a_confirmed_booking(self):
+        self.apply()
+        self.db.execute("UPDATE booking SET status='confirmed' WHERE id='A'")
+        self.db.execute("CREATE TRIGGER rewind AFTER INSERT ON delivery BEGIN "
+                        "UPDATE booking SET status='paid' WHERE id=NEW.booking; END")
+        self.assertEqual(self.apply('e2'), 'REVIEW')
+        self.assertEqual(self.counts(), (1, 1, 1))
+        self.assertEqual(self.db.execute("SELECT status FROM booking WHERE id='A'").fetchone(),
+                         ('confirmed',))
 
     def test_retry_replaced_intent(self):
         self.apply()
