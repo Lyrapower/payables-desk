@@ -13,7 +13,7 @@ section{padding:34px 0 8px}
 h2{font-weight:500;font-size:24px;margin:0 0 12px}
 h2::after{content:"";display:block;width:44px;height:2px;background:var(--brass);margin-top:10px}
 h3{font-weight:600;font-size:17px;margin:0 0 6px}
-.scroll{overflow-x:auto;background:var(--leaf);border:1px solid var(--rule);border-radius:3px}
+.scroll{position:relative;overflow-x:auto;background:var(--leaf);border:1px solid var(--rule);border-radius:3px}
 table{width:100%;border-collapse:collapse;min-width:680px}
 th{font:600 11px/1 var(--sans);letter-spacing:.14em;text-transform:uppercase;color:var(--soft);text-align:left;padding:14px 14px 10px;border-bottom:1px solid var(--rule)}
 td{padding:11px 14px;border-bottom:1px solid #ebe3d2;vertical-align:middle}
@@ -136,3 +136,8 @@ body > dialog button { margin-right: 8px; }
   .assistant-review dl { grid-template-columns: 1fr; gap: 0; }
   .assistant-review dd { margin-bottom: 8px; }
 }
+.proof{display:block;margin-top:5px;font:400 13px/1.35 var(--sans);letter-spacing:0;text-transform:none;white-space:normal;color:var(--soft);min-width:15em}
+.attempts{list-style:none;margin:8px 0 0;padding:0}.attempts:empty{display:none}
+.attempt{margin:6px 0;padding-left:12px;border-left:2px solid var(--brass);font-size:15px}
+.attempt.unknown{border-left-color:var(--wine);color:var(--wine)}
+#attempt-head{margin:18px 0 0;font:600 12px/1 var(--sans);letter-spacing:.12em;text-transform:uppercase;color:var(--soft)}

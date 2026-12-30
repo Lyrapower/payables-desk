@@ -36,6 +36,15 @@
       <summary>Rehearse a failure</summary>
       <label><input type="checkbox" id="rehearse"> Lose the acknowledgement of the next release</label>
       <p class="fine">The payment is entered in the ledger, but the reply never arrives. The honest report is “outcome unknown”; the right next step is to read the ledger, never to release again.</p>
+      <label><input type="checkbox" id="rehearse-before"> Time out the next release before the desk answers</label>
+      <p class="fine">Nothing is entered in the ledger, and again no reply arrives. From the caller's side the two failures look the same; only the ledger tells them apart.</p>
+    </details>
+    <h3 id="attempt-head" hidden>Release attempts</h3>
+    <ul id="attempt-rows" class="attempts" aria-live="polite"></ul>
+    <details class="rehearsal">
+      <summary>This browser's copy</summary>
+      <p id="storage-note" class="fine"></p>
+      <button type="button" id="clear-saved" class="quiet">Clear this browser's copy and start a new desk</button>
     </details>
   </section>
 <section id="assistant" class="assistant" aria-labelledby="assistant-heading">

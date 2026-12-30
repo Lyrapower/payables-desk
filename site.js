@@ -129,11 +129,30 @@ export class AssistantMount {
         throw new Error(content.refusal);
       }
       confirmed = await new Promise(AssistantMount.openDialog.bind(null, content));
+      if (confirmed) {
+        AssistantMount.recordConfirmation(items);
+      }
     } else {
       confirmed = await AssistantMount.defaultReview(items);
     }
     AssistantMount.keepFocusInChat();
     return confirmed;
+  }
+
+  /**
+   * Tell the desk that the visitor confirmed a release in this page's dialog. The desk
+   * refuses any release with no such record, so a call that reaches it by another route
+   * pays nothing. Only this page's own release action is recorded.
+   *
+   * :param items: The actions the visitor just confirmed.
+   */
+  static recordConfirmation(items) {
+    const pageOrigin = new URL(document.URL).origin;
+    for (const item of items || []) {
+      if (item.origin === pageOrigin && item.action === "release_payment") {
+        App.page.confirmRelease(item.arguments, "agent");
+      }
+    }
   }
 
   /**

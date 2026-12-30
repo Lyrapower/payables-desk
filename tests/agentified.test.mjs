@@ -170,11 +170,15 @@ class AgentifiedSiteTest {
   }
 
   /**
-   * Approve every confirmation.
+   * Approve every confirmation, as a visitor pressing the confirm button would. As
+   * site.js does after its dialog, tell the desk about a confirmed release: the desk
+   * pays nothing without that record.
    *
+   * :param items: The actions waiting for confirmation.
    * :return: True.
    */
-  static async approve() {
+  static async approve(items) {
+    AssistantMount.recordConfirmation(items);
     return true;
   }
 

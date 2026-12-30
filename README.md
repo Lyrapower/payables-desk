@@ -66,6 +66,16 @@ The assistant runs in the visitor's browser with the visitor's own model key (AI
   A release without a version, or with an amount that is not a number, is refused.
 - The confirmation is tied to what the dialog showed: the version and amount are fixed when it opens, so a desk change while it is open means a fresh review. Just before release the draft is tested again against the invoice and vendor records; a draft that no longer matches (payee, amount, vendor or invoice status) is held and can only be withdrawn.
 - If the acknowledgement of a release is lost, the outcome is reported as unknown and a second release is refused. The ledger holds exactly one.
+- The desk itself refuses a release with no confirmation on record. Only the two confirmation steps record one (the page's dialog and the assistant's dialog), each for one draft, one amount and one version, used once; a desk change or a reload cancels it. This catches a call that reaches the desk by another route. It is not a security boundary against code running in the page: such code could record a confirmation itself.
+- Each released row keeps who confirmed it (page or assistant dialog), at which version and for what amount. Each release is written down as an attempt before it is sent, so a lost reply leaves an attempt marked "unknown" until the ledger is read. Reading the desk settles it: "confirmed by the ledger" or "not entered". Until then that draft cannot be released again.
+- Two failures can be rehearsed: the reply is lost after the ledger is written, or the request times out before anything is written. To the caller they look the same.
+
+## What is saved, and where
+- The simulated ledger, the invoices' standings and the release attempts are saved in the visitor's browser (`localStorage`, key `payables-desk.ledger.v1`), for this site only. They survive a reload, and two tabs of the site share them. Nothing is sent anywhere.
+- They do not survive another browser or device, cleared site data, or a private window that blocks storage; then the page says the desk is not saved and works from memory.
+- A saved copy that cannot be read holds the desk (nothing is drafted or released) until the visitor clears it under "This browser's copy". The page never starts a clean ledger over an unreadable one.
+- A release that the browser cannot save is not made: otherwise a reload or another tab could pay it again. While the saved ledger cannot be read, a release that got no reply stays "unknown".
+- The visitor can edit their own browser's storage. The saved copy is evidence for a demonstration, not a tamper-proof record. Times are UTC.
 
 ## Verified on main 7c58b63 (fresh clone, Node 22.23.5, 2026-12-13)
 - 26 tests pass (`node --test "tests/*.test.mjs"`): the 21 below plus 5 for the confirmation rules, which all fail against the v0.1.1 `script.js`.
@@ -88,6 +98,8 @@ The assistant runs in the visitor's browser with the visitor's own model key (AI
 MIT for the desk (`LICENSE`). `runtime/` and `bridge/` keep the agentic-web licence (`runtime/LICENSE.txt`).
 
 ## NOT RUN / not done
+- The saved ledger, the confirmation record and both rehearsals were run in headless Chromium only (local server). Not on the hosted page, not in Safari or Firefox, not on a phone.
+- Two tabs confirming the same release within the same instant: each tab reads, checks and writes in one step, but browsers do not promise that step is atomic across tabs.
 - No real model has driven the assistant. Clerk-to-controller delegation and the six sample queries are untested with a model.
 - Hosted as a GitHub Pages project page (manifest read there on 2026-12-09). No second-origin peer network, so the spec's cross-site checks (section 6, items 4 to 6) are not demonstrated.
 - Invalid-network, over-budget and denied-origin errors rely on the runtime and were not shown separately.

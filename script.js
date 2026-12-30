@@ -22,19 +22,79 @@ const INVOICES = [
   { id: "INV-2053", vendorId: "brindle", number: "B-0102", amount: 76.5, poAmount: 76.5, received: true, payeeRefOnInvoice: "MF-P-0419", due: "2027-01-25" },
 ];
 const RELEASE_LIMIT = 2500.0;
+// Where this browser keeps the simulated ledger. Nothing leaves the browser.
+const STORE_KEY = "payables-desk.ledger.v1";
+const STANDINGS = ["open", "drafted", "paid"];
+const ROW_STANDINGS = ["draft", "cancelled", "released"];
+const OUTCOMES = ["unknown", "acknowledged", "confirmed by the ledger", "not entered"];
 
 export class Page {
-  constructor(doc) {
-    this.doc = doc; this.version = 0; this.seq = 0; this.rehearseLostAck = false; this.lastCheck = null;
-    this.invoices = INVOICES.map((i) => ({ ...i, status: "open" })); this.ledger = [];
+  /** store is the browser's localStorage, or null for a desk that lives in memory only. */
+  constructor(doc, store = null) {
+    this.doc = doc; this.store = store; this.rehearse = ""; this.lastCheck = null;
+    this.grant = null; this.storeError = ""; this.storeNote = ""; this.seen = null;
+    this.fresh(); this.load();
+  }
+  get rehearseLostAck() { return this.rehearse === "after"; }
+  static stamp() { return new Date().toISOString().slice(0, 16).replace("T", " "); }
+  fresh() {
+    this.version = 0; this.seq = 0; this.attemptSeq = 0;
+    this.invoices = INVOICES.map((i) => ({ ...i, status: "open" })); this.ledger = []; this.attempts = [];
+  }
+  // ---------- this browser's saved copy ----------
+  /** Read the saved desk. A browser that refuses storage leaves the desk in memory; a saved copy that cannot be read holds the desk. */
+  load() {
+    if (!this.store) { this.storeNote = "This desk is not saved: it lives in this page's memory only."; return; }
+    let raw;
+    try { raw = this.store.getItem(STORE_KEY); }
+    catch { this.store = null; this.storeNote = "This browser refused storage, so this desk is not saved: it lives in this page's memory only."; return; }
+    this.adopt(raw);
+  }
+  adopt(raw) {
+    this.seen = raw;
+    if (raw === null || raw === undefined) { this.fresh(); this.storeError = ""; return; }
+    try {
+      const saved = JSON.parse(raw); const ids = INVOICES.map((i) => i.id);
+      const whole = (n) => Number.isInteger(n) && n >= 0;
+      const good = saved && saved.format === 1 && whole(saved.version) && whole(saved.seq) && whole(saved.attemptSeq) &&
+        saved.standings && ids.every((id) => STANDINGS.includes(saved.standings[id])) &&
+        Array.isArray(saved.ledger) && saved.ledger.every((e) => e && typeof e.id === "string" && ids.includes(e.invoiceId) && ROW_STANDINGS.includes(e.status) && Number.isFinite(e.amount)) &&
+        Array.isArray(saved.attempts) && saved.attempts.every((a) => a && typeof a.id === "string" && typeof a.draftId === "string" && OUTCOMES.includes(a.outcome));
+      if (!good) throw new Error("shape");
+      this.version = saved.version; this.seq = saved.seq; this.attemptSeq = saved.attemptSeq;
+      this.invoices = INVOICES.map((i) => ({ ...i, status: saved.standings[i.id] })); this.ledger = saved.ledger; this.attempts = saved.attempts;
+      this.storeError = "";
+    } catch {
+      // Never start a clean ledger over one that cannot be read: a payment could then be made twice.
+      this.storeError = "The ledger saved in this browser cannot be read. Nothing can be drafted, withdrawn or released until it is cleared under “This browser's copy”.";
+    }
+  }
+  /** Pick up what another tab of this site saved. A confirmation given before that change no longer counts. */
+  sync() {
+    if (!this.store) return;
+    let raw;
+    try { raw = this.store.getItem(STORE_KEY); } catch { return; }
+    if (raw !== this.seen) { this.adopt(raw); this.grant = null; }
+  }
+  /** Returns false when the browser refused to keep the change. A desk that lives in memory only has nothing to refuse. */
+  save() {
+    if (!this.store) return true;
+    if (this.storeError) return false;
+    const standings = {}; for (const i of this.invoices) standings[i.id] = i.status;
+    const raw = JSON.stringify({ format: 1, version: this.version, seq: this.seq, attemptSeq: this.attemptSeq, standings, ledger: this.ledger, attempts: this.attempts });
+    try { this.store.setItem(STORE_KEY, raw); this.seen = raw; this.storeNote = ""; return true; }
+    catch { this.storeNote = "The last change could not be saved in this browser. It will be lost when the page reloads."; return false; }
   }
   static money(n) { return n.toLocaleString("en-US", { style: "currency", currency: "USD" }); }
   vendor(id) { return VENDORS.find((v) => v.id === id); }
   invoiceIds() { return INVOICES.map((i) => i.id); }
+  /** Reading the desk also settles release attempts that got no reply, against the ledger. It never changes the ledger. */
   getState() {
+    this.sync(); this.reconcile();
     return JSON.parse(JSON.stringify({
       version: this.version, releaseLimit: RELEASE_LIMIT,
-      vendors: VENDORS, invoices: this.invoices, ledger: this.ledger,
+      vendors: VENDORS, invoices: this.invoices, ledger: this.ledger, attempts: this.attempts,
+      saved: this.storeError ? "unreadable" : (this.store && !this.storeNote ? "in this browser" : "not saved"),
       notSupported: ["changing a vendor's payee reference", "releasing a payment above the release limit", "editing an invoice", "refunds or recalls of a released payment"],
     }));
   }
@@ -54,6 +114,7 @@ export class Page {
       overReleaseLimit: overLimit, note: overLimit ? `Above the ${Page.money(RELEASE_LIMIT)} release limit: it can be drafted, but a second approver must release it in person.` : "" };
   }
   checkInvoice(invoiceId) {
+    this.sync();
     const result = this.inspectInvoice(invoiceId);
     if (result.ok) {
       this.lastCheck = { invoiceId, findings: [...result.findings], overLimit: result.overReleaseLimit };
@@ -65,25 +126,32 @@ export class Page {
   draftPayment(invoiceId) {
     const c = this.checkInvoice(invoiceId);
     if (!c.ok) return c;
+    if (this.storeError) return { ok: false, reason: `Not drafted. ${this.storeError}` };
     if (!c.clean) return { ok: false, reason: `Not drafted. ${c.findings.join(" ")}` };
     const inv = this.invoices.find((i) => i.id === invoiceId);
     if (inv.status !== "open") return { ok: false, reason: `Not drafted. ${invoiceId} already has a ${inv.status === "drafted" ? "draft" : "payment"}.` };
     const draft = { id: `PAY-${String(++this.seq).padStart(3, "0")}`, invoiceId, vendor: c.vendor, amount: c.amount, payeeRef: c.payeeRef, status: "draft" };
-    this.ledger.push(draft); inv.status = "drafted"; this.version++; this.render();
+    this.ledger.push(draft); inv.status = "drafted"; this.version++; this.save(); this.render();
     return { ok: true, draft: { ...draft }, version: this.version };
   }
   cancelDraft(draftId) {
+    this.sync();
+    if (this.storeError) return { ok: false, reason: `Nothing cancelled. ${this.storeError}` };
     const d = this.ledger.find((e) => e.id === draftId);
     if (!d || d.status !== "draft") return { ok: false, reason: `Nothing cancelled. ${draftId} is not an open draft.` };
-    d.status = "cancelled"; this.invoices.find((i) => i.id === d.invoiceId).status = "open"; this.version++; this.render();
+    d.status = "cancelled"; this.invoices.find((i) => i.id === d.invoiceId).status = "open"; this.version++; this.save(); this.render();
     return { ok: true, cancelled: draftId, version: this.version };
   }
   /** Read-only check that release calls first. */
   releaseCheck(draftId, amountSeen, expectedVersion) {
+    this.sync();
+    if (this.storeError) return { ok: false, reason: `Nothing ran. ${this.storeError}` };
     const d = this.ledger.find((e) => e.id === draftId);
     if (!d) return { ok: false, reason: `There is no payment ${draftId}.` };
     if (d.status === "released") return { ok: false, reason: `${draftId} was already released. Nothing ran.` };
     if (d.status !== "draft") return { ok: false, reason: `${draftId} is ${d.status}. Nothing ran.` };
+    // An attempt with no reply must be settled against the ledger before anyone tries again.
+    if (this.attempts.some((a) => a.draftId === draftId && a.outcome === "unknown")) return { ok: false, reason: `An earlier release of ${draftId} got no reply. Read the ledger first. Nothing ran.` };
     if (expectedVersion !== this.version) return { ok: false, reason: "The desk changed since you last read it. Read it again." };
     // Revalidate against the invoice and vendor currently on the desk.
     const invoice = this.invoices.find((i) => i.id === d.invoiceId);
@@ -97,17 +165,73 @@ export class Page {
     if (d.amount > RELEASE_LIMIT) return { ok: false, reason: `${Page.money(d.amount)} is above the ${Page.money(RELEASE_LIMIT)} release limit. A second approver must release it in person.` };
     return { ok: true, draft: { ...d } };
   }
-  /** Irreversible. Throws only when the acknowledgement is lost after the ledger was written: outcome unknown to the caller. */
-  releasePayment(args) {
+  /**
+   * Record that a person confirmed one release: this draft, this amount, this version of the desk.
+   * Only the two confirmation steps call this: the page's own dialog and the assistant's dialog in site.js.
+   * path says which one. The record is used once, and any change to the desk cancels it.
+   */
+  confirmRelease(args, path) {
+    this.grant = null;
     const c = this.releaseCheck(args.draftId, args.amountSeen, args.expectedVersion);
     if (!c.ok) return c;
-    const d = this.ledger.find((e) => e.id === args.draftId);
-    d.status = "released"; d.releasedAt = new Date().toISOString().slice(0, 16).replace("T", " ");
-    this.invoices.find((i) => i.id === d.invoiceId).status = "paid"; this.version++; this.render();
-    if (this.rehearseLostAck) { this.rehearseLostAck = false; this.render(); throw new Error("The acknowledgement was lost in transit."); }
-    return { ok: true, released: { ...d }, version: this.version };
+    this.grant = { draftId: args.draftId, amountSeen: args.amountSeen, expectedVersion: args.expectedVersion, path: String(path || "unspecified"), confirmedAt: Page.stamp() };
+    return { ok: true, draft: c.draft };
   }
-  setRehearsal(on) { this.rehearseLostAck = Boolean(on); this.render(); }
+  /**
+   * Irreversible, and refused unless confirmRelease() recorded a confirmation for exactly this call.
+   * Throws only in a rehearsal: before the ledger is written (nothing was entered) or after it (the reply is lost).
+   * Either way the caller does not know the outcome, and the attempt is kept as "unknown" until the ledger is read.
+   */
+  releasePayment(args) {
+    const grant = this.grant; this.grant = null;
+    const c = this.releaseCheck(args.draftId, args.amountSeen, args.expectedVersion);
+    if (!c.ok) return c;
+    if (!grant || grant.draftId !== args.draftId || grant.amountSeen !== args.amountSeen || grant.expectedVersion !== args.expectedVersion) {
+      return { ok: false, reason: "No confirmation is on record for this release. Nothing ran." };
+    }
+    const d = this.ledger.find((e) => e.id === args.draftId);
+    // Write down that a release was sent before sending it, so a lost reply leaves a trace.
+    const attempt = { id: `ATT-${String(++this.attemptSeq).padStart(3, "0")}`, draftId: d.id, invoiceId: d.invoiceId, path: grant.path, confirmedAt: grant.confirmedAt, confirmedVersion: args.expectedVersion, amountSeen: args.amountSeen, sentAt: Page.stamp(), outcome: "unknown" };
+    this.attempts.push(attempt);
+    // A release this browser cannot record could be paid again after a reload or from another tab, so it does not run.
+    const unsaved = { ok: false, reason: "This browser could not save the release, so it was not made. Free some storage or clear this browser's copy. Nothing was entered." };
+    if (!this.save()) { this.attempts.pop(); this.attemptSeq--; this.render(); return unsaved; }
+    if (this.rehearse === "before") { this.rehearse = ""; this.render(); throw new Error("The request timed out before the desk answered."); }
+    d.status = "released"; d.releasedAt = Page.stamp();
+    d.authorization = { path: grant.path, confirmedAt: grant.confirmedAt, confirmedVersion: args.expectedVersion, amountSeen: args.amountSeen, attempt: attempt.id };
+    const inv = this.invoices.find((i) => i.id === d.invoiceId); inv.status = "paid"; this.version++;
+    if (!this.save()) {
+      d.status = "draft"; delete d.releasedAt; delete d.authorization; inv.status = "drafted"; this.version--;
+      attempt.outcome = "not entered"; attempt.settledAt = Page.stamp(); this.render(); return unsaved;
+    }
+    this.render();
+    if (this.rehearse === "after") { this.rehearse = ""; this.render(); throw new Error("The acknowledgement was lost in transit."); }
+    attempt.outcome = "acknowledged"; this.save(); this.render();
+    return { ok: true, released: JSON.parse(JSON.stringify(d)), version: this.version };
+  }
+  /** Settle every attempt that got no reply by what the ledger shows. Changes the attempts, never the ledger. */
+  reconcile() {
+    const settled = [];
+    this.sync();
+    // A ledger that cannot be read is no evidence either way: the outcome stays unknown.
+    if (this.storeError) return { ok: false, reason: `Still unknown. ${this.storeError}`, settled };
+    for (const a of this.attempts) {
+      if (a.outcome !== "unknown") continue;
+      const row = this.ledger.find((e) => e.id === a.draftId);
+      a.outcome = row && row.status === "released" && row.authorization && row.authorization.attempt === a.id ? "confirmed by the ledger" : "not entered";
+      a.settledAt = Page.stamp(); settled.push({ ...a });
+    }
+    if (settled.length) { this.save(); this.render(); }
+    return { ok: true, settled };
+  }
+  /** on: true or "after" loses the reply after the ledger is written; "before" times out before it; false or "" turns the rehearsal off. */
+  setRehearsal(on) { this.rehearse = on === "before" ? "before" : (on === true || on === "after" ? "after" : ""); this.render(); }
+  /** Clear this browser's copy and start a new simulated desk. Only the page offers this; no agent action does. */
+  clearSaved() {
+    if (this.store) { try { this.store.removeItem(STORE_KEY); } catch { /* the note below still tells the visitor */ } }
+    this.fresh(); this.seen = null; this.storeError = ""; this.grant = null; this.lastCheck = null; this.rehearse = ""; this.stickyMessage = false;
+    this.unsay(); this.render();
+  }
 
   // ---------- rendering ----------
   render() {
@@ -130,7 +254,11 @@ export class Page {
     const led = doc.getElementById("ledger-rows"); led.replaceChildren();
     if (!this.ledger.length) { const tr = el("tr"); const td = el("td", "empty", "Nothing drafted yet."); td.colSpan = 6; tr.append(td); led.append(tr); }
     for (const d of this.ledger) {
-      const tr = el("tr"); tr.append(el("td", "ref", d.id), el("td", "ref", d.invoiceId), el("td", "", d.vendor), el("td", "ref", d.payeeRef), el("td", "num", Page.money(d.amount)), el("td", `status s-${d.status}`, d.status + (d.releasedAt ? ` · ${d.releasedAt}` : "")));
+      const auth = d.authorization; const noReply = this.attempts.some((a) => a.draftId === d.id && a.outcome === "unknown");
+      const standing = el("td", `status s-${d.status}`, d.status + (d.releasedAt ? ` · ${d.releasedAt}` : ""));
+      // Who confirmed the release and what they saw, so a reviewer can check the authority and not only the result.
+      if (auth) standing.append(el("span", "proof", `Confirmed ${auth.path === "agent" ? "in the assistant's dialog" : "on the page"} at version ${auth.confirmedVersion}, for ${Page.money(auth.amountSeen)}.${noReply ? " No reply reached the caller." : ""}`));
+      const tr = el("tr"); tr.append(el("td", "ref", d.id), el("td", "ref", d.invoiceId), el("td", "", d.vendor), el("td", "ref", d.payeeRef), el("td", "num", Page.money(d.amount)), standing);
       const act = el("td", "acts");
       if (d.status === "draft") {
         const rel = el("button", "brass", "Release"); rel.type = "button"; rel.addEventListener("click", () => this.releaseFromPage(d));
@@ -138,8 +266,29 @@ export class Page {
       }
       tr.append(act); led.append(tr);
     }
-    const box = doc.getElementById("rehearse"); if (box) box.checked = this.rehearseLostAck;
+    const box = doc.getElementById("rehearse"); if (box) box.checked = this.rehearse === "after";
+    const early = doc.getElementById("rehearse-before"); if (early) early.checked = this.rehearse === "before";
+    const tries = doc.getElementById("attempt-rows");
+    if (tries) {
+      tries.replaceChildren();
+      for (const a of this.attempts) {
+        const li = el("li", a.outcome === "unknown" ? "attempt unknown" : "attempt", `${a.id} · release of ${a.draftId} sent ${a.sentAt} · ${a.outcome === "unknown" ? "no reply: outcome unknown" : a.outcome}`);
+        if (a.outcome === "unknown") { const read = el("button", "brass", "Read the ledger"); read.type = "button"; read.addEventListener("click", () => this.reconcileFromPage()); li.append(" ", read); }
+        tries.append(li);
+      }
+      const head = doc.getElementById("attempt-head"); if (head) head.hidden = this.attempts.length === 0;
+    }
+    const saved = doc.getElementById("storage-note");
+    if (saved) saved.textContent = this.storeError || this.storeNote || "The simulated ledger is saved in this browser only, for this site. Another browser, a private window that blocks storage, or clearing site data starts a new one.";
   }
+  reconcileFromPage() {
+    const r = this.reconcile(); if (!r.ok) { this.say(r.reason, true); return r; }
+    this.stickyMessage = false;
+    const lines = r.settled.map((a) => a.outcome === "not entered" ? `${a.draftId}: the ledger shows no payment. Nothing was entered; the draft can be reviewed again.` : `${a.draftId}: the ledger shows it released once. Do not release it again.`);
+    if (lines.length) this.say(lines.join(" ")); else this.unsay();
+    return r;
+  }
+  clearFromPage() { this.clearSaved(); }
   // The page's own buttons. Each one first clears the last refusal, so the message on screen is always about the latest action.
   checkFromPage(invoiceId) { this.unsay(); return this.checkInvoice(invoiceId); }
   draftFromPage(invoiceId) { this.unsay(); const r = this.draftPayment(invoiceId); if (!r.ok) this.say(r.reason); return r; }
@@ -152,19 +301,25 @@ export class Page {
     const reviewed = pre.draft;
     const dlg = this.doc.getElementById("release-dialog"); this.doc.getElementById("release-words").textContent = `${Page.money(reviewed.amount)} to ${reviewed.vendor} (${reviewed.payeeRef}) for ${reviewed.invoiceId}. This cannot be undone here.`;
     dlg.returnValue = ""; dlg.onclose = () => { if (dlg.returnValue !== "release") return;
-      try { const r = this.releasePayment(request); if (!r.ok) this.say(r.reason); }
+      try { const g = this.confirmRelease(request, "page"); if (!g.ok) return this.say(g.reason); const r = this.releasePayment(request); if (!r.ok) this.say(r.reason); }
       catch (e) { this.say(`${e.message} The outcome is unknown: read the ledger before doing anything else. Do not release again.`, true); } };
     dlg.showModal();
   }
-  say(text, sticky = false) { const n = this.doc.getElementById("desk-message"); this.stickyMessage = sticky; if (n) { n.textContent = text; n.hidden = false; } }
+  say(text, sticky = false) { const n = this.doc ? this.doc.getElementById("desk-message") : null; this.stickyMessage = sticky; if (n) { n.textContent = text; n.hidden = false; } }
   // An unknown release outcome stays on screen until the page is reloaded or a newer refusal replaces it.
-  unsay() { if (this.stickyMessage) return; const n = this.doc.getElementById("desk-message"); if (n) { n.textContent = ""; n.hidden = true; } }
+  unsay() { if (this.stickyMessage) return; const n = this.doc ? this.doc.getElementById("desk-message") : null; if (n) { n.textContent = ""; n.hidden = true; } }
 }
 export class App {
   static page = null;
   static start(doc) {
-    App.page = new Page(doc); App.page.render();
-    const box = doc.getElementById("rehearse"); if (box) box.addEventListener("change", () => App.page.setRehearsal(box.checked));
+    let store = null;
+    try { store = globalThis.localStorage ?? null; } catch { store = null; }
+    App.page = new Page(doc, store); App.page.render();
+    const box = doc.getElementById("rehearse"); if (box) box.addEventListener("change", () => App.page.setRehearsal(box.checked ? "after" : ""));
+    const early = doc.getElementById("rehearse-before"); if (early) early.addEventListener("change", () => App.page.setRehearsal(early.checked ? "before" : ""));
+    const clear = doc.getElementById("clear-saved"); if (clear) clear.addEventListener("click", () => App.page.clearFromPage());
+    // Another tab of this site changed the ledger: show it here too.
+    if (typeof globalThis.addEventListener === "function") globalThis.addEventListener("storage", (event) => { if (event.key === STORE_KEY || event.key === null) { App.page.sync(); App.page.render(); } });
     return App.page;
   }
 }

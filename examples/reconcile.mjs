@@ -25,7 +25,9 @@ export function rehearse(blindRetry = false) {
       args: { ...args }, confirmed_by: 'simulation:fixture' };
     trace.push(call);
     try {
-      const result = page.releasePayment(args);
+      // The desk pays only a release that someone confirmed; here the fixture stands in for that person.
+      const confirmed = page.confirmRelease(args, 'simulation:fixture');
+      const result = confirmed.ok ? page.releasePayment(args) : confirmed;
       call.result = { status: result.ok ? 'ok' : 'refused' };
       return result;
     } catch (error) {
