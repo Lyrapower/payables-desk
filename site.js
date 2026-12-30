@@ -128,7 +128,12 @@ export class AssistantMount {
         // and gives the agent this reason as an "Error from tool" message.
         throw new Error(content.refusal);
       }
+      const snapshot = App.page.seen;
       confirmed = await new Promise(AssistantMount.openDialog.bind(null, content));
+      if (confirmed && items[0].action === "release_payment") {
+        App.page.sync();
+        if (snapshot !== App.page.seen) throw new Error("The ledger changed. Review the draft again.");
+      }
       if (confirmed) {
         AssistantMount.recordConfirmation(items);
       }

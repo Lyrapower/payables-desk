@@ -72,10 +72,27 @@ The assistant runs in the visitor's browser with the visitor's own model key (AI
 
 ## What is saved, and where
 - The simulated ledger, the invoices' standings and the release attempts are saved in the visitor's browser (`localStorage`, key `payables-desk.ledger.v1`), for this site only. They survive a reload, and two tabs of the site share them. Nothing is sent anywhere.
-- They do not survive another browser or device, cleared site data, or a private window that blocks storage; then the page says the desk is not saved and works from memory.
+- They do not survive another browser or device, cleared site data, or a private window that blocks storage; the browser page refuses writes if storage is unavailable.
 - A saved copy that cannot be read holds the desk (nothing is drafted or released) until the visitor clears it under "This browser's copy". The page never starts a clean ledger over an unreadable one.
 - A release that the browser cannot save is not made: otherwise a reload or another tab could pay it again. While the saved ledger cannot be read, a release that got no reply stays "unknown".
 - The visitor can edit their own browser's storage. The saved copy is evidence for a demonstration, not a tamper-proof record. Times are UTC.
+
+## Two-tab simulation
+
+Reload all tabs after updating. The page and assistant use the same exclusive
+Web Lock for the saved ledger, including reads that reconcile attempts. A busy
+tab refuses the competing operation. Review the current state before retrying.
+A new revision on every save invalidates an older dialog even if a cleared desk
+reuses the same payment ID and amount. Use HTTPS or localhost with Web Locks
+and crypto.randomUUID. Browser writes fail closed without these features.
+The synchronous Page class used for in-memory tests has no cross-tab guarantee.
+This coordinates cooperating tabs only. It cannot make multiple localStorage
+writes crash-atomic or guarantee an external payment.
+
+Run `python tests/tab_race.py` with Python Playwright and Chromium installed
+(`python -m playwright install chromium`, or set CHROMIUM to the executable).
+The test pauses the first write for 200 ms, races two confirmations, reloads
+the ledger, and checks refusal on lock contention and a stale dialog.
 
 ## Verified on main 7c58b63 (fresh clone, Node 22.23.5, 2026-12-13)
 - 26 tests pass (`node --test "tests/*.test.mjs"`): the 21 below plus 5 for the confirmation rules, which all fail against the v0.1.1 `script.js`.
@@ -99,7 +116,7 @@ MIT for the desk (`LICENSE`). `runtime/` and `bridge/` keep the agentic-web lice
 
 ## NOT RUN / not done
 - The saved ledger, the confirmation record and both rehearsals were run in headless Chromium only (local server). Not on the hosted page, not in Safari or Firefox, not on a phone.
-- Two tabs confirming the same release within the same instant: each tab reads, checks and writes in one step, but browsers do not promise that step is atomic across tabs.
+- Cross-device coordination, older open tabs and scripts writing directly to storage are outside the browser lock.
 - No real model has driven the assistant. Clerk-to-controller delegation and the six sample queries are untested with a model.
 - Hosted as a GitHub Pages project page (manifest read there on 2026-12-09). No second-origin peer network, so the spec's cross-site checks (section 6, items 4 to 6) are not demonstrated.
 - Invalid-network, over-budget and denied-origin errors rely on the runtime and were not shown separately.
