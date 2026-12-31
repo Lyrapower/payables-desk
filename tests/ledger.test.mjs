@@ -183,3 +183,82 @@ test("a release the browser cannot save is not made, whichever write fails", () 
     assert.equal(released(page).length, 1);
   }
 });
+
+test("the outage rehearsal hides the ledger, holds the desk and leaves the saved copy untouched", () => {
+  const store = new Store(); const page = tab(store); assert.ok(pay(page).result.ok);
+  const { draft } = page.draftPayment("INV-2041"); const call = args(page, draft);
+  assert.ok(page.confirmRelease(call, "page").ok);
+  const before = page.getState(); const raw = store.getItem(KEY);
+  page.setLedgerOutage(true);
+  const blind = page.getState();
+  assert.deepEqual([blind.saved, blind.ledgerReadable, blind.ledger, blind.version], ["unreadable", false, null, null]);
+  assert.match(blind.ledgerNote, /cannot be read right now/);
+  assert.ok(blind.invoices.every((i) => i.status === "unknown"));
+  // Nothing runs, including the release that was confirmed before the outage.
+  assert.match(page.releasePayment(call).reason, /cannot be read right now/);
+  assert.match(page.confirmRelease(call, "page").reason, /cannot be read right now/);
+  assert.match(page.draftPayment("INV-2048").reason, /cannot be read right now/);
+  assert.match(page.cancelDraft(draft.id).reason, /cannot be read right now/);
+  const check = page.checkInvoice("INV-2042");
+  assert.equal(check.clean, false); assert.match(check.findings.join(" "), /already has a payment is unknown/);
+  assert.doesNotMatch(check.findings.join(" "), /already been paid/);
+  assert.equal(store.getItem(KEY), raw);
+  page.setLedgerOutage(false);
+  assert.equal(store.getItem(KEY), raw); assert.deepEqual(page.getState(), before);
+  // The confirmation given before the outage is gone; a fresh one works.
+  assert.match(page.releasePayment(call).reason, /No confirmation is on record/);
+  assert.ok(page.confirmRelease(call, "page").ok); assert.ok(page.releasePayment(call).ok);
+});
+
+test("during the outage a release that got no reply stays unknown, and settles once the ledger is back", () => {
+  for (const when of ["before", "after"]) {
+    const store = new Store(); const page = tab(store); const { draft } = page.draftPayment("INV-2042"); const call = args(page, draft);
+    page.setRehearsal(when); page.confirmRelease(call, "page"); assert.throws(() => page.releasePayment(call));
+    const raw = store.getItem(KEY);
+    page.setLedgerOutage(true);
+    const state = page.getState();
+    assert.deepEqual([state.attempts[0].outcome, state.ledger, state.ledgerReadable], ["unknown", null, false]);
+    const read = page.reconcile(); assert.equal(read.ok, false); assert.match(read.reason, /Still unknown/);
+    assert.match(page.confirmRelease(call, "page").reason, /cannot be read right now/);
+    assert.equal(store.getItem(KEY), raw);
+    page.setLedgerOutage(false);
+    assert.equal(page.getState().attempts[0].outcome, when === "before" ? "not entered" : "confirmed by the ledger");
+    assert.equal(released(page).length, when === "before" ? 0 : 1);
+  }
+});
+
+test("the outage is this tab's rehearsal only: another tab still pays, and this tab sees it afterwards", () => {
+  const store = new Store(); const a = tab(store), b = tab(store);
+  const { draft } = a.draftPayment("INV-2042");
+  a.setLedgerOutage(true);
+  const call = args(b, draft); assert.ok(b.confirmRelease(call, "page").ok); assert.ok(b.releasePayment(call).ok);
+  a.sync();
+  assert.equal(a.getState().ledger, null); assert.match(a.draftPayment("INV-2041").reason, /cannot be read right now/);
+  a.setLedgerOutage(false);
+  assert.equal(released(a).length, 1); assert.deepEqual(a.getState().ledger, b.getState().ledger);
+  assert.match(a.confirmRelease(call, "page").reason, /already released/);
+});
+
+test("the outage works on a desk with no storage, keeps an earlier hold, and ends when the copy is cleared", () => {
+  const page = tab(null); assert.ok(pay(page).result.ok); const before = page.getState();
+  page.setLedgerOutage(true); page.setLedgerOutage(true);
+  assert.equal(page.getState().ledger, null); assert.match(page.draftPayment("INV-2041").reason, /cannot be read right now/);
+  page.setLedgerOutage(false); page.setLedgerOutage(false);
+  assert.deepEqual(page.getState(), before);
+  // A saved copy that was already unreadable is still unreadable afterwards, with its own message.
+  const store = new Store(); store.setItem(KEY, "{broken"); const held = tab(store);
+  held.setLedgerOutage(true); assert.match(held.getState().ledgerNote, /right now/);
+  held.setLedgerOutage(false);
+  assert.match(held.getState().ledgerNote, /saved in this browser cannot be read/); assert.equal(store.getItem(KEY), "{broken");
+  // Clearing the copy starts a new desk and ends the rehearsal.
+  held.setLedgerOutage(true); held.clearSaved();
+  assert.deepEqual([held.outage, held.getState().ledgerReadable, held.getState().ledger], [false, true, []]);
+});
+
+test("an unreadable saved copy is reported as unread, not as an empty ledger", () => {
+  const store = new Store(); assert.ok(pay(tab(store)).result.ok);
+  store.setItem(KEY, "{broken"); const page = tab(store); const state = page.getState();
+  assert.deepEqual([state.saved, state.ledgerReadable, state.ledger, state.version], ["unreadable", false, null, null]);
+  assert.ok(state.invoices.every((i) => i.status === "unknown"));
+  assert.match(page.checkInvoice("INV-2042").findings.join(" "), /already has a payment is unknown/);
+});

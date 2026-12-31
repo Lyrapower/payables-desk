@@ -69,12 +69,14 @@ The assistant runs in the visitor's browser with the visitor's own model key (AI
 - The desk itself refuses a release with no confirmation on record. Only the two confirmation steps record one (the page's dialog and the assistant's dialog), each for one draft, one amount and one version, used once; a desk change or a reload cancels it. This catches a call that reaches the desk by another route. It is not a security boundary against code running in the page: such code could record a confirmation itself.
 - Each released row keeps who confirmed it (page or assistant dialog), at which version and for what amount. Each release is written down as an attempt before it is sent, so a lost reply leaves an attempt marked "unknown" until the ledger is read. Reading the desk settles it: "confirmed by the ledger" or "not entered". Until then that draft cannot be released again.
 - Two failures can be rehearsed: the reply is lost after the ledger is written, or the request times out before anything is written. To the caller they look the same.
+- A third rehearsal makes the ledger unreadable for now, in this tab only. While it is on, the page and the assistant's read action show no ledger rows, no invoice standings and no version; nothing can be drafted, withdrawn or released; and a release that got no reply stays "unknown". Nothing saved is changed, and turning it off reads the same ledger again. A saved copy that really cannot be read is reported the same way, never as an empty ledger.
 
 ## What is saved, and where
 - The simulated ledger, the invoices' standings and the release attempts are saved in the visitor's browser (`localStorage`, key `payables-desk.ledger.v1`), for this site only. They survive a reload, and two tabs of the site share them. Nothing is sent anywhere.
 - They do not survive another browser or device, cleared site data, or a private window that blocks storage; the browser page refuses writes if storage is unavailable.
 - A saved copy that cannot be read holds the desk (nothing is drafted or released) until the visitor clears it under "This browser's copy". The page never starts a clean ledger over an unreadable one.
 - A release that the browser cannot save is not made: otherwise a reload or another tab could pay it again. While the saved ledger cannot be read, a release that got no reply stays "unknown".
+- The ledger is the page's own record, written by the same code that makes the simulated payment. It is a second record beside the reply to the caller, not a separate system.
 - The visitor can edit their own browser's storage. The saved copy is evidence for a demonstration, not a tamper-proof record. Times are UTC.
 
 ## Two-tab simulation
@@ -115,6 +117,8 @@ the ledger, and checks refusal on lock contention and a stale dialog.
 MIT for the desk (`LICENSE`). `runtime/` and `bridge/` keep the agentic-web licence (`runtime/LICENSE.txt`).
 
 ## NOT RUN / not done
+- The outage rehearsal was run in headless Chromium only (local server), without a model: no real model has been shown the unreadable ledger.
+- The official conformance check (`conformance/check_site.mjs` from cognizant-ai-labs/agentic-web at 9211d76) was run against a local copy with `--local-site --scripted-only`: PASS, with two warnings (http on loopback; the check's made-up release was refused before a dialog, so it saw no confirmation either way). Not run against the hosted page, and not with a real model request.
 - The saved ledger, the confirmation record and both rehearsals were run in headless Chromium only (local server). Not on the hosted page, not in Safari or Firefox, not on a phone.
 - Cross-device coordination, older open tabs and scripts writing directly to storage are outside the browser lock.
 - No real model has driven the assistant. Clerk-to-controller delegation and the six sample queries are untested with a model.

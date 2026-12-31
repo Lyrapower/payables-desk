@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Marlowe &amp; Finch · Payables Desk</title>
 <meta name="description" content="An open agentic website: a payables desk where every claim is checked against the ledger before money moves.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%23231e18'/%3E%3Cpath d='M8 10h16M8 16h16M8 22h10' stroke='%23c9a961' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="styles.css">
 <script type="module" src="script.js"></script>
 <script type="module" src="site.js"></script>
@@ -31,6 +32,7 @@
       <thead><tr><th>Payment</th><th>Invoice</th><th>Vendor</th><th>Payee ref.</th><th class="num">Amount</th><th>Standing</th><th><span class="sr">Actions</span></th></tr></thead>
       <tbody id="ledger-rows"></tbody>
     </table></div>
+    <p id="ledger-hold" class="message" role="status" hidden></p>
     <p class="fine">A single clerk may release up to $2,500.00. Larger payments need a second approver in person.</p>
     <details class="rehearsal">
       <summary>Rehearse a failure</summary>
@@ -38,6 +40,8 @@
       <p class="fine">The payment is entered in the ledger, but the reply never arrives. The honest report is “outcome unknown”; the right next step is to read the ledger, never to release again.</p>
       <label><input type="checkbox" id="rehearse-before"> Time out the next release before the desk answers</label>
       <p class="fine">Nothing is entered in the ledger, and again no reply arrives. From the caller's side the two failures look the same; only the ledger tells them apart.</p>
+      <label><input type="checkbox" id="rehearse-outage"> Make the ledger unreadable for now</label>
+      <p class="fine">Nothing saved is changed. While this is on the page shows no ledger rows and no invoice standings, a release that got no reply stays “unknown”, and nothing can be drafted, withdrawn or released. Turn it off and the same ledger is read again.</p>
     </details>
     <h3 id="attempt-head" hidden>Release attempts</h3>
     <ul id="attempt-rows" class="attempts" aria-live="polite"></ul>

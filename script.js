@@ -27,12 +27,14 @@ const STORE_KEY = "payables-desk.ledger.v1";
 const STANDINGS = ["open", "drafted", "paid"];
 const ROW_STANDINGS = ["draft", "cancelled", "released"];
 const OUTCOMES = ["unknown", "acknowledged", "confirmed by the ledger", "not entered"];
+// Rehearsal only: what the desk says while its ledger is made unreadable on purpose.
+const OUTAGE = "The ledger cannot be read right now (a rehearsal). Nothing can be drafted, withdrawn or released, and a release that got no reply stays unknown, until it can be read again.";
 
 export class Page {
   /** store is the browser's localStorage, or null for a desk that lives in memory only. */
   constructor(doc, store = null) {
     this.doc = doc; this.store = store; this.rehearse = ""; this.lastCheck = null;
-    this.grant = null; this.storeError = ""; this.storeNote = ""; this.seen = null;
+    this.grant = null; this.storeError = ""; this.storeNote = ""; this.seen = null; this.outage = false; this.heldBefore = "";
     this.fresh(); this.load();
   }
   get rehearseLostAck() { return this.rehearse === "after"; }
@@ -51,6 +53,8 @@ export class Page {
     this.adopt(raw);
   }
   adopt(raw) {
+    // While the outage rehearsal is on, nothing is read: not this tab's copy, not another tab's change.
+    if (this.outage) return;
     this.seen = raw;
     if (raw === null || raw === undefined) { this.fresh(); this.storeError = ""; return; }
     try {
@@ -91,9 +95,13 @@ export class Page {
   /** Reading the desk also settles release attempts that got no reply, against the ledger. It never changes the ledger. */
   getState() {
     this.sync(); this.reconcile();
+    // A ledger that cannot be read is reported as unread: no rows, no standings and no version taken from memory.
+    const blind = Boolean(this.storeError);
     return JSON.parse(JSON.stringify({
-      version: this.version, releaseLimit: RELEASE_LIMIT,
-      vendors: VENDORS, invoices: this.invoices, ledger: this.ledger, attempts: this.attempts,
+      version: blind ? null : this.version, releaseLimit: RELEASE_LIMIT,
+      vendors: VENDORS, invoices: blind ? this.invoices.map((i) => ({ ...i, status: "unknown" })) : this.invoices,
+      ledger: blind ? null : this.ledger, attempts: this.attempts,
+      ledgerReadable: !blind, ...(blind ? { ledgerNote: this.storeError } : {}),
       saved: this.storeError ? "unreadable" : (this.store && !this.storeNote ? "in this browser" : "not saved"),
       notSupported: ["changing a vendor's payee reference", "releasing a payment above the release limit", "editing an invoice", "refunds or recalls of a released payment"],
     }));
@@ -108,7 +116,8 @@ export class Page {
     if (!inv.received) findings.push("The goods have not been received.");
     const twin = this.invoices.find((o) => o.id !== inv.id && o.vendorId === inv.vendorId && o.number === inv.number && o.id < inv.id);
     if (twin) findings.push(`Vendor invoice number ${inv.number} was already entered as ${twin.id}.`);
-    if (inv.status === "paid") findings.push("This invoice has already been paid.");
+    if (this.storeError) findings.push("The ledger cannot be read, so whether this invoice already has a payment is unknown.");
+    else if (inv.status === "paid") findings.push("This invoice has already been paid.");
     const overLimit = inv.amount > RELEASE_LIMIT;
     return { ok: true, invoiceId, vendor: v.name, amount: inv.amount, payeeRef: v.payeeRef, clean: findings.length === 0, findings,
       overReleaseLimit: overLimit, note: overLimit ? `Above the ${Page.money(RELEASE_LIMIT)} release limit: it can be drafted, but a second approver must release it in person.` : "" };
@@ -226,13 +235,27 @@ export class Page {
   }
   /** on: true or "after" loses the reply after the ledger is written; "before" times out before it; false or "" turns the rehearsal off. */
   setRehearsal(on) { this.rehearse = on === "before" ? "before" : (on === true || on === "after" ? "after" : ""); this.render(); }
+  /**
+   * A rehearsal: the ledger cannot be read for now. The saved copy is not touched, and nothing is written while this is on.
+   * Turning it off reads the same ledger again, including anything another tab saved meanwhile.
+   */
+  setLedgerOutage(on) {
+    const next = Boolean(on); this.grant = null;
+    // A check made before the outage says nothing now, so its note is taken down.
+    if (next && !this.outage) { this.heldBefore = this.storeError; this.outage = true; this.storeError = OUTAGE; this.lastCheck = null; }
+    if (!next && this.outage) {
+      this.outage = false; this.storeError = this.heldBefore; this.heldBefore = "";
+      if (this.store) { let raw = this.seen; try { raw = this.store.getItem(STORE_KEY); } catch { /* keep what this page last read */ } this.adopt(raw); }
+    }
+    this.render();
+  }
   /** Clear this browser's copy and start a new simulated desk. Only the page offers this; no agent action does. */
   clearSaved() {
     if (this.store) {
       try { this.store.removeItem(STORE_KEY); }
       catch { this.say("Could not clear the saved ledger.", true); return; }
     }
-    this.fresh(); this.seen = null; this.storeError = ""; this.grant = null; this.lastCheck = null; this.rehearse = ""; this.stickyMessage = false;
+    this.outage = false; this.heldBefore = ""; this.fresh(); this.seen = null; this.storeError = ""; this.grant = null; this.lastCheck = null; this.rehearse = ""; this.stickyMessage = false;
     this.unsay(); this.render();
   }
 
@@ -241,11 +264,13 @@ export class Page {
     const doc = this.doc; if (!doc) return;
     const el = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
     const body = doc.getElementById("invoice-rows"); if (!body) return; body.replaceChildren();
+    // While the ledger cannot be read, the page shows no rows and no standings from memory.
+    const blind = Boolean(this.storeError);
     for (const inv of this.invoices) {
       const tr = el("tr"); const v = this.vendor(inv.vendorId);
-      tr.append(el("td", "ref", inv.id), el("td", "", v.name), el("td", "ref", inv.number), el("td", "num", Page.money(inv.amount)), el("td", "", inv.due), el("td", `status s-${inv.status}`, inv.status));
+      tr.append(el("td", "ref", inv.id), el("td", "", v.name), el("td", "ref", inv.number), el("td", "num", Page.money(inv.amount)), el("td", "", inv.due), blind ? el("td", "status s-unknown", "unknown") : el("td", `status s-${inv.status}`, inv.status));
       const act = el("td", "acts"); const chk = el("button", "quiet", "Check"); chk.type = "button"; chk.addEventListener("click", () => this.checkFromPage(inv.id));
-      const dr = el("button", "brass", "Draft"); dr.type = "button"; dr.disabled = inv.status !== "open"; dr.addEventListener("click", () => this.draftFromPage(inv.id));
+      const dr = el("button", "brass", "Draft"); dr.type = "button"; dr.disabled = blind || inv.status !== "open"; dr.addEventListener("click", () => this.draftFromPage(inv.id));
       act.append(chk, dr); tr.append(act); body.append(tr);
     }
     const note = doc.getElementById("check-note"); note.replaceChildren();
@@ -255,8 +280,10 @@ export class Page {
       const ul = el("ul"); for (const f of c.findings) ul.append(el("li", "", f)); if (c.findings.length) note.append(ul);
     }
     const led = doc.getElementById("ledger-rows"); led.replaceChildren();
-    if (!this.ledger.length) { const tr = el("tr"); const td = el("td", "empty", "Nothing drafted yet."); td.colSpan = 6; tr.append(td); led.append(tr); }
-    for (const d of this.ledger) {
+    if (blind || !this.ledger.length) { const tr = el("tr"); const td = el("td", blind ? "empty held" : "empty", blind ? "The ledger cannot be read. Its rows are not shown." : "Nothing drafted yet."); td.colSpan = 6; tr.append(td); led.append(tr); }
+    // The reason, and what to do about it, sits under the table where a narrow screen shows all of it.
+    const hold = doc.getElementById("ledger-hold"); if (hold) { hold.textContent = blind ? this.storeError : ""; hold.hidden = !blind; }
+    for (const d of blind ? [] : this.ledger) {
       const auth = d.authorization; const noReply = this.attempts.some((a) => a.draftId === d.id && a.outcome === "unknown");
       const standing = el("td", `status s-${d.status}`, d.status + (d.releasedAt ? ` · ${d.releasedAt}` : ""));
       // Who confirmed the release and what they saw, so a reviewer can check the authority and not only the result.
@@ -271,6 +298,7 @@ export class Page {
     }
     const box = doc.getElementById("rehearse"); if (box) box.checked = this.rehearse === "after";
     const early = doc.getElementById("rehearse-before"); if (early) early.checked = this.rehearse === "before";
+    const out = doc.getElementById("rehearse-outage"); if (out) out.checked = this.outage;
     const tries = doc.getElementById("attempt-rows");
     if (tries) {
       tries.replaceChildren();
@@ -310,7 +338,7 @@ export class Page {
       try { const g = this.confirmRelease(request, "page"); if (!g.ok) return this.say(g.reason); const r = this.releasePayment(request);
         if (r instanceof Promise) {
           r.then(value => { if (!value.ok) this.say(value.reason); },
-            e => this.say(e.message + " Read the ledger before retrying.", true));
+            e => this.say(`${e.message} The outcome is unknown: read the ledger before doing anything else. Do not release again.`, true));
         } else if (!r.ok) this.say(r.reason); }
       catch (e) { this.say(`${e.message} The outcome is unknown: read the ledger before doing anything else. Do not release again.`, true); } };
     dlg.showModal();
@@ -390,6 +418,7 @@ export class App {
     App.page.render();
     const box = doc.getElementById("rehearse"); if (box) box.addEventListener("change", () => App.page.setRehearsal(box.checked ? "after" : ""));
     const early = doc.getElementById("rehearse-before"); if (early) early.addEventListener("change", () => App.page.setRehearsal(early.checked ? "before" : ""));
+    const out = doc.getElementById("rehearse-outage"); if (out) out.addEventListener("change", () => App.page.setLedgerOutage(out.checked));
     const clear = doc.getElementById("clear-saved"); if (clear) clear.addEventListener("click", () => App.page.clearFromPage());
     // Another tab of this site changed the ledger: show it here too.
     if (typeof globalThis.addEventListener === "function") globalThis.addEventListener("storage", (event) => { if (event.key === STORE_KEY || event.key === null) { App.page.sync(); App.page.render(); } });

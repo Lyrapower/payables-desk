@@ -12,7 +12,7 @@ class SiteActions {
   static readState() {
     return {
       name: "get_desk_state",
-      description: "Read the invoices, the vendor records, the payments ledger, the release limit, the current version and the list of things this desk cannot do. Call it before answering about any invoice or payment, and again in each turn that needs it: the visitor can change the desk by hand. The ledger is the only evidence that a payment was drafted or released. It also lists release attempts: one that got no reply is settled by this read as \"confirmed by the ledger\" (paid once: do not release again) or \"not entered\" (nothing was paid).",
+      description: "Read the invoices, the vendor records, the payments ledger, the release limit, the current version and the list of things this desk cannot do. Call it before answering about any invoice or payment, and again in each turn that needs it: the visitor can change the desk by hand. The ledger is the only evidence that a payment was drafted or released. It also lists release attempts: one that got no reply is settled by this read as \"confirmed by the ledger\" (paid once: do not release again) or \"not entered\" (nothing was paid). If ledgerReadable is false the ledger could not be read: ledger is null, version is null and every invoice standing is \"unknown\". Then the outcome of any release is unknown: say so, and do not draft or release.",
       effect: "read",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       execute: () => App.page.getState(),
